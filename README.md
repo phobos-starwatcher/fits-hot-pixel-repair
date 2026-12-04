@@ -14,6 +14,16 @@ python -m pip install -r requirements.txt
 
 ## 使用
 
+在 Spyder 打开 `remove_hot_pixels.py` 后按 **F5**，或者在命令行运行：
+
+```bash
+python remove_hot_pixels.py
+```
+
+按提示先输入**主暗场 FITS 文件地址**，再输入**原始亮场 FITS 文件地址**。可以粘贴 Windows「复制文件地址」得到的带引号路径。结果默认保存在亮场旁边，文件名加上 `_hotfix`；重复运行会加上数字后缀，避免覆盖。
+
+也可以直接指定三个地址（顺序是**亮场、主暗场、输出**）：
+
 ```bash
 python remove_hot_pixels.py light.fits master_dark.fit light_hotfix.fit
 ```

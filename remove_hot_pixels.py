@@ -3,6 +3,7 @@
 
 Requirements: numpy, scipy, astropy. Run this before Bayer-to-RGB conversion.
 The dark is used only to identify locations; it is never subtracted.
+Run without arguments to enter the dark and light paths interactively.
 """
 from __future__ import annotations
 
@@ -17,17 +18,51 @@ from scipy.ndimage import median_filter
 PLANES = ((0, 0), (0, 1), (1, 0), (1, 1))
 
 
+def prompt_input_file(prompt):
+    while True:
+        value = input(prompt).strip()
+        if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
+            value = value[1:-1]
+        if value:
+            path = Path(value).expanduser()
+            if path.is_file():
+                return path
+        print('没有找到这个文件，请粘贴 FITS 文件的完整地址（不要只填文件夹）。')
+
+
+def default_output_path(light):
+    suffix = light.suffix if light.suffix.lower() in ('.fit', '.fits', '.fts') else '.fit'
+    output = light.with_name(f'{light.stem}_hotfix{suffix}')
+    number = 2
+    while output.exists() or output.is_symlink():
+        output = light.with_name(f'{light.stem}_hotfix_{number}{suffix}')
+        number += 1
+    return output
+
+
 def parse_args():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('light', type=Path, help='Original 2-D Bayer light FITS')
-    ap.add_argument('master_dark', type=Path, help='2-D Bayer master dark FITS, same sensor and readout')
-    ap.add_argument('output', type=Path, help='Path of a new, corrected Bayer FITS')
+    ap.add_argument('light', nargs='?', type=Path, help='Original 2-D Bayer light FITS')
+    ap.add_argument('master_dark', nargs='?', type=Path, help='2-D Bayer master dark FITS, same sensor and readout')
+    ap.add_argument('output', nargs='?', type=Path, help='Path of a new, corrected Bayer FITS')
     ap.add_argument('--mask', type=Path, help='Optional new FITS map: 1 = changed, 0 = untouched')
     ap.add_argument('--dark-min', type=float, default=60, help='Minimum hot-pixel prominence in the dark, ADU (default: 60)')
     ap.add_argument('--light-min', type=float, default=40, help='Minimum positive prominence in the light, ADU (default: 40)')
     ap.add_argument('--light-sigma', type=float, default=3.25, help='Light threshold in robust sigma above nearby pixels (default: 3.25)')
     ap.add_argument('--dark-scale', type=float, help='Override conversion of dark FITS values to ADU')
-    return ap.parse_args()
+    args = ap.parse_args()
+    paths = (args.light, args.master_dark, args.output)
+    if all(path is None for path in paths):
+        try:
+            args.master_dark = prompt_input_file('在此输入暗场文件地址：')
+            args.light = prompt_input_file('在此输入亮场文件地址：')
+        except (EOFError, KeyboardInterrupt):
+            ap.exit(1, '\n已取消。也可以在命令行依次传入亮场、主暗场和输出文件地址。\n')
+        args.output = default_output_path(args.light)
+        print(f'结果将保存到：{args.output.resolve()}')
+    elif any(path is None for path in paths):
+        ap.error('请传入全部三个地址（亮场、主暗场、输出），或不传地址，按提示输入。')
+    return args
 
 
 def load_adu(path: Path, requested_scale=None):
@@ -150,8 +185,10 @@ def main():
         selected &= raw != restored
     for key in ('CHECKSUM','DATASUM','DATAMIN','DATAMAX','MIPS-LO','MIPS-HI'):
         h.pop(key,None)
+    # FITS header cards are ASCII even when the source file name is Unicode.
+    dark_label = args.master_dark.name.encode('ascii', 'backslashreplace').decode('ascii')
     h.add_history('Confirmed hot pixels repaired with neighboring same-phase Bayer samples.')
-    h.add_history(f'Dark-map source: {args.master_dark.name}; no dark or bias subtraction.')
+    h.add_history(f'Dark-map source: {dark_label}; no dark or bias subtraction.')
     h.add_history(f'Raw pixels changed: {changed}; positive hot-pixel repair applied before debayer.')
     fits.writeto(args.output, restored, h, checksum=True, overwrite=False)
     if args.mask:
